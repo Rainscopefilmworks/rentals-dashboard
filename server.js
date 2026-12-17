@@ -17,6 +17,58 @@ const pool = mysql.createPool({
   connectionLimit: 5,
 });
 
+// ---- Bookings from the Rainscope app (live and staging) ----
+// APP_FEEDS: comma-separated "label|base URL|key" entries, e.g.
+//   staging|http://app-staging:3000|<DASHBOARD_API_KEY of staging>,live|http://app:3000|<key>
+// A label containing "staging" marks that feed's bookings as test bookings (orange on the TV).
+// CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET are only needed when a feed goes through Cloudflare
+// Access (a public https://... URL) instead of the server's own Docker network.
+const BOOKING_POLL_MS = 5_000;
+const FEEDS = (process.env.APP_FEEDS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean)
+  .map((s) => {
+    const [label, url, key] = s.split('|').map((x) => (x || '').trim());
+    return { label, url: (url || '').replace(/\/$/, ''), key, staging: /staging/i.test(label) };
+  })
+  .filter((f) => f.url && f.key);
+const feedState = new Map(); // label -> { seen: Set<id>, bookings: [] }
+
+async function fetchFeed(f) {
+  const headers = { 'X-API-Key': f.key };
+  if (process.env.CF_ACCESS_CLIENT_ID) {
+    headers['CF-Access-Client-Id'] = process.env.CF_ACCESS_CLIENT_ID;
+    headers['CF-Access-Client-Secret'] = process.env.CF_ACCESS_CLIENT_SECRET || '';
+  }
+  const res = await fetch(`${f.url}/api/dashboard/bookings?hours=168`, { headers, signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`${f.label} feed: HTTP ${res.status}`);
+  const body = await res.json();
+  return (body.bookings || []).map((b) => ({ ...b, staging: f.staging || !!b.staging, feed: f.label }));
+}
+
+function appBookings() {
+  return [...feedState.values()].flatMap((s) => s.bookings);
+}
+
+// App bookings that go out in the next 7 days join the Going Out list.
+function appGoingOut() {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const end = new Date(start.getTime() + 8 * 86400_000);
+  return appBookings()
+    .filter((b) => ['confirmed', 'ready'].includes(b.status) && b.pickupAt && new Date(b.pickupAt) >= start && new Date(b.pickupAt) < end)
+    .map((b) => ({
+      projects_id: `app-${b.id}`,
+      projects_name: `${b.client} · ${b.number}`,
+      projectsStatuses_name: b.status === 'ready' ? 'Ready' : 'Confirmed',
+      projects_dates_use_start: b.pickupAt,
+      projects_dates_use_end: b.returnAt,
+      staging: b.staging,
+      fresh: Date.now() - Date.parse(b.firstAt) < 15 * 60_000,
+    }));
+}
+
 const BASE_COLUMNS = `
   p.projects_id,
   p.projects_name,
@@ -78,6 +130,8 @@ const QUERIES = {
 };
 
 async function fetchOrders() {
+  // No AdamRMS settings (e.g. a test run): show only the app's bookings.
+  if (!process.env.DB_HOST) return { goingOut: [], currentlyOut: [], comingBack: [], missingItems: [] };
   const [[goingOut], [currentlyOut], [comingBack], [missingItems]] = await Promise.all([
     pool.query(QUERIES.goingOut),
     pool.query(QUERIES.currentlyOut),
@@ -124,8 +178,8 @@ function renderRows(orders, dateField, dateLabel) {
   return orders
     .map(
       (o) => `
-    <div class="order-row">
-      <div class="order-name">${escapeHtml(o.projects_name)}</div>
+    <div class="order-row${o.staging ? ' order-row-staging' : ''}${o.fresh ? ' order-row-app-new' : ''}">
+      <div class="order-name">${escapeHtml(o.projects_name)}${o.staging ? '<span class="badge badge-staging">STAGING</span>' : ''}</div>
       <div class="order-meta">
         ${renderStatusPill(o.projectsStatuses_name)}
         <span class="order-date"><span class="order-date-label">${dateLabel}</span>${formatDate(o[dateField])}</span>
@@ -166,7 +220,11 @@ function renderSection({ title, subtitle, icon, orders, dateField, dateLabel, al
 
 app.get('/', async (req, res) => {
   try {
-    const { goingOut, currentlyOut, comingBack, missingItems } = await fetchOrders();
+    const orders = await fetchOrders();
+    const { currentlyOut, comingBack, missingItems } = orders;
+    const goingOut = [...orders.goingOut, ...appGoingOut()].sort(
+      (a, b) => new Date(a.projects_dates_use_start) - new Date(b.projects_dates_use_start)
+    );
 
     const html = `<!DOCTYPE html>
 <html lang="en">
@@ -175,6 +233,7 @@ app.get('/', async (req, res) => {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Rentals Dashboard</title>
   <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/alert.css" />
 </head>
 <body class="theme-rentals">
   <div class="page">
@@ -228,9 +287,12 @@ app.get('/', async (req, res) => {
       <span>Refreshed ${new Date().toLocaleString('en-US')}</span>
     </footer>
   </div>
+  <script src="/alert.js"></script>
   <script>
     const events = new EventSource('/events');
-    events.onmessage = () => location.reload();
+    // Data changed: reload, but never in the middle of a booking alert (alert.js defers it).
+    events.onmessage = () => (window.requestReload ? window.requestReload() : location.reload());
+    events.addEventListener('booking', (e) => window.showBookingAlert && window.showBookingAlert(JSON.parse(e.data)));
 
     (function liveClock() {
       const timeEl = document.getElementById('clock-time');
@@ -357,6 +419,57 @@ async function pollForChanges() {
   }
 }
 
+function broadcast(event, data) {
+  for (const client of sseClients) client.write(`${event ? `event: ${event}\n` : ''}data: ${data}\n\n`);
+}
+
+let lastFeedHash = null;
+async function pollBookings() {
+  for (const f of FEEDS) {
+    try {
+      const bookings = await fetchFeed(f);
+      const state = feedState.get(f.label);
+      if (!state) {
+        // First look after start-up: remember what's there, alert on nothing.
+        feedState.set(f.label, { seen: new Set(bookings.map((b) => b.id)), bookings });
+        continue;
+      }
+      for (const b of bookings) {
+        if (state.seen.has(b.id)) continue;
+        state.seen.add(b.id);
+        if (['cancelled'].includes(b.status)) continue;
+        console.log(`New ${f.staging ? 'staging ' : ''}booking ${b.number} ${b.client}`);
+        broadcast('booking', JSON.stringify(b));
+      }
+      state.bookings = bookings;
+    } catch (err) {
+      console.error('Booking feed failed:', err.message);
+    }
+  }
+  const hash = hashOrders(appGoingOut().map(({ fresh, ...o }) => o));
+  if (lastFeedHash !== null && hash !== lastFeedHash) broadcast(null, 'refresh');
+  lastFeedHash = hash;
+}
+
+// Fires a sample alert on the TV, to check the sound and animation:
+//   curl -X POST "http://<dashboard>:3000/test-alert?kind=staging"   (kind=live for the blue one)
+app.post('/test-alert', (req, res) => {
+  const staging = req.query.kind !== 'live';
+  const pick = new Date(Date.now() + 86400_000);
+  const back = new Date(Date.now() + 4 * 86400_000);
+  broadcast('booking', JSON.stringify({
+    id: `test-${Date.now()}`, number: staging ? 'J27-TEST' : 'J27-0214', client: staging ? 'Test booking' : 'Harbour Light Films',
+    status: 'confirmed', pickupAt: pick.toISOString(), returnAt: back.toISOString(),
+    gear: [{ name: 'Sony FX6 kit', qty: 1 }, { name: 'Aputure 600d', qty: 2 }, { name: 'Sachtler tripod', qty: 1 }],
+    total: '$1,284.15', staging,
+  }));
+  res.json({ ok: true, screens: sseClients.size, staging });
+});
+
+if (FEEDS.length) {
+  setInterval(pollBookings, BOOKING_POLL_MS);
+  pollBookings();
+}
 setInterval(pollForChanges, POLL_INTERVAL_MS);
 pollForChanges();
 

@@ -1,0 +1,64 @@
+/* New-booking alert (style B "colour sweep", Bailey's pick Dec 17).
+   Live bookings sweep in Rainscope ocean blue; staging test bookings in orange with hazard stripes.
+   Sized off the viewport so it fills a vertical 2160x4096 kiosk or any other screen. */
+.booking-alert {
+  --c: var(--rs-ocean-blue);
+  --c-rgb: 0, 148, 198;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  visibility: hidden;
+  --u: min(1vw, 0.55vh); /* one "unit": 1% of width, capped on very wide landscape screens */
+}
+.booking-alert.stg { --c: #ff8a1f; --c-rgb: 255, 138, 31; }
+.booking-alert.show { visibility: visible; }
+.booking-alert .ba-bg { position: absolute; inset: 0; background: var(--c); opacity: 0; }
+.booking-alert.stg .ba-bg { background: repeating-linear-gradient(-45deg, #ff8a1f 0 calc(6 * var(--u)), #e0700a calc(6 * var(--u)) calc(12 * var(--u))); }
+.booking-alert.show .ba-bg { animation: ba-sweep 1.1s ease-out forwards; }
+.booking-alert.out .ba-bg { animation: ba-fade 0.7s ease-in forwards; }
+@keyframes ba-sweep { 0% { opacity: 0; clip-path: inset(100% 0 0 0); } 35% { opacity: 1; clip-path: inset(0 0 0 0); } 100% { opacity: 0.92; clip-path: inset(0 0 0 0); } }
+@keyframes ba-fade { from { opacity: 0.92; } to { opacity: 0; } }
+
+.ba-card {
+  position: relative;
+  width: calc(82 * var(--u));
+  background: rgba(9, 10, 12, 0.95);
+  border: calc(0.5 * var(--u)) solid var(--c);
+  border-radius: calc(2 * var(--u));
+  padding: calc(6 * var(--u)) calc(6 * var(--u)) calc(5 * var(--u));
+  text-align: center;
+  color: #fff;
+  font-family: var(--font-sans);
+  opacity: 0;
+  transform: translateY(calc(40 * var(--u)));
+}
+.booking-alert.show .ba-card { animation: ba-rise 0.6s 0.45s cubic-bezier(.2, 1.2, .4, 1) forwards; }
+.booking-alert.out .ba-card { animation: ba-fly 0.8s cubic-bezier(.6, 0, .4, 1) forwards; }
+@keyframes ba-rise { to { transform: none; opacity: 1; } }
+@keyframes ba-fly { from { transform: none; opacity: 1; } to { transform: translate(calc(-24 * var(--u)), calc(-60 * var(--u))) scale(0.2); opacity: 0; } }
+
+.ba-badge { display: none; margin: 0 auto calc(2 * var(--u)); width: max-content; background: #ff8a1f; color: #1a0c00; font-family: var(--font-tech); font-weight: 600; font-size: calc(3 * var(--u)); padding: calc(0.6 * var(--u)) calc(2.4 * var(--u)); border-radius: calc(1 * var(--u)); }
+.booking-alert.stg .ba-badge { display: block; }
+.ba-icon { width: calc(16 * var(--u)); aspect-ratio: 1; margin: 0 auto calc(3 * var(--u)); border-radius: 50%; background: var(--c); display: grid; place-items: center; }
+.ba-icon svg { width: 56%; height: 56%; }
+.booking-alert.show .ba-icon { animation: ba-bump 0.5s 1s ease-out; }
+@keyframes ba-bump { 50% { transform: scale(1.25); } }
+.ba-kicker { font-family: var(--font-tech); font-weight: 600; font-size: calc(3 * var(--u)); color: var(--c); letter-spacing: 0.02em; }
+.ba-who { font-size: calc(8 * var(--u)); font-weight: 700; line-height: 1.05; margin: calc(1.5 * var(--u)) 0 calc(1 * var(--u)); overflow-wrap: anywhere; }
+.ba-dates { font-size: calc(3.6 * var(--u)); color: #dfe3ea; }
+.ba-items { list-style: none; margin: calc(4 * var(--u)) 0 0; padding: calc(3 * var(--u)) 0 0; border-top: 1px solid rgba(255, 255, 255, 0.12); font-size: calc(3.2 * var(--u)); text-align: left; }
+.ba-items li { display: flex; justify-content: space-between; gap: calc(2 * var(--u)); padding: calc(0.6 * var(--u)) 0; color: #dfe3ea; }
+.ba-items li b { font-weight: 500; color: var(--rs-ink-secondary-gear); }
+.ba-total { margin-top: calc(3 * var(--u)); display: flex; justify-content: space-between; font-size: calc(4.2 * var(--u)); font-weight: 600; }
+
+/* App bookings in the Going Out list */
+.order-row-app-new { box-shadow: 0 0 0 0.15rem var(--c, var(--rs-ocean-blue)); animation: ba-glow 1.6s ease-in-out 6; }
+@keyframes ba-glow { 50% { box-shadow: 0 0 0 0.15rem var(--c, var(--rs-ocean-blue)), 0 0 1.4rem var(--c, var(--rs-ocean-blue)); } }
+.order-row-staging { --c: #ff8a1f; background: rgba(255, 138, 31, 0.1); border-left: 0.3rem solid #ff8a1f; }
+.badge-staging { background: #ff8a1f; color: #1a0c00; font-family: var(--font-tech); font-size: var(--fs-micro); margin-left: 0.5em; vertical-align: middle; }
+
+@media (prefers-reduced-motion: reduce) { .booking-alert * { animation-duration: 0.01s !important; animation-iteration-count: 1 !important; } }
+.order-row.order-row-staging { padding-left: 0.9rem; }
