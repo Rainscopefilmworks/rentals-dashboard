@@ -23,6 +23,9 @@ user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
 user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 user_pref("signon.rememberSignons", false);
 user_pref("browser.privatebrowsing.autostart", true);
+// The new-booking alert plays a sound with nobody clicking first.
+user_pref("media.autoplay.default", 0);
+user_pref("media.autoplay.blocking_policy", 0);
 EOF
 
 for _ in $(seq 1 30); do

@@ -28,5 +28,5 @@ exec cage -d -- sh -c '
   sleep 1
   exec chromium --kiosk --incognito --noerrdialogs --disable-infobars \
     --no-first-run --password-store=basic --ozone-platform=wayland \
-    --disable-gpu-compositing "$1"
+    --disable-gpu-compositing --autoplay-policy=no-user-gesture-required "$1"
 ' sh "$URL"
