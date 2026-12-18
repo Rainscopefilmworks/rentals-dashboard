@@ -24,6 +24,7 @@ const pool = mysql.createPool({
 // CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET are only needed when a feed goes through Cloudflare
 // Access (a public https://... URL) instead of the server's own Docker network.
 const BOOKING_POLL_MS = 5_000;
+const FRESH_MS = 10 * 60_000; // a booking older than this never pops up
 const FEEDS = (process.env.APP_FEEDS || '')
   .split(',')
   .map((s) => s.trim())
@@ -438,6 +439,9 @@ async function pollBookings() {
         if (state.seen.has(b.id)) continue;
         state.seen.add(b.id);
         if (['cancelled'].includes(b.status)) continue;
+        // Only fresh bookings get the pop-up. After the feed was down (Dec 18), the first good read
+        // played every booking missed in the meantime, one after another: skip those quietly.
+        if (Date.now() - Date.parse(b.firstAt) > FRESH_MS) continue;
         console.log(`New ${f.staging ? 'staging ' : ''}booking ${b.number} ${b.client}`);
         broadcast('booking', JSON.stringify(b));
       }
