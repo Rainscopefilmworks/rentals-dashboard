@@ -25,6 +25,13 @@ exec cage -d -- sh -c '
     sleep 1
   done
   echo "kiosk: rotation applied after $i attempt(s)"
+  # Turning the TV off and on (or switching its input) makes the HDMI output drop and come back,
+  # and cage brings it back unrotated. Keep checking and put the rotation back when it is lost.
+  ( while sleep 5; do
+      if ! wlr-randr | grep -q "Transform: 270"; then
+        wlr-randr --output HDMI-A-1 --transform 270 && echo "kiosk: rotation restored $(date)"
+      fi
+    done ) &
   sleep 1
   exec chromium --kiosk --incognito --noerrdialogs --disable-infobars \
     --no-first-run --password-store=basic --ozone-platform=wayland \
