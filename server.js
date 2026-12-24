@@ -325,7 +325,8 @@ app.get('/', async (req, res) => {
     res.send(html);
   } catch (err) {
     console.error(err);
-    res.status(500).send(`<pre>Failed to load dashboard: ${escapeHtml(err.message)}</pre>`);
+    // The reason goes to the log only: a database error can name hosts, users and tables.
+    res.status(500).send("<pre>The dashboard can't load right now. It will try again by itself.</pre><script>setTimeout(() => location.reload(), 30000)</script>");
   }
 });
 
